@@ -79,6 +79,7 @@ body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSy
 .btn:active{opacity:.85}
 .btn.dis{opacity:.45;pointer-events:none}
 .item.vac{opacity:.65}
+.item.done{opacity:.5}
 
 .err{background:#fef2f2;color:var(--danger);border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.5}
 .skeleton{height:220px;border-radius:16px;background:linear-gradient(90deg,#f3f4f6,#e5e7eb,#f3f4f6);background-size:200% 100%;animation:sk 1.2s infinite}
@@ -135,7 +136,7 @@ body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSy
 <script>
 // ─── 설정 ────────────────────────────────────────────────────────────────────
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbyumEL_p516n7f8gZx36gB5H7v3j4kQWfCup5Q3_0LY7uIWmyaTbme978USqhg0Y292gw/exec'; // Apps Script 웹앱 배포 URL (비어 있으면 데모 데이터)
-const VERSION = 'v1106f';
+const VERSION = 'v1219a';
 const EXTEND_DAYS = 28;      // 4주 연장
 const NOTICE_DAYS = 3;       // 만료 D-3부터 확인 필요
 const OVERDUE_LIMIT = 14;    // 만료 후 14일까지 표시 (보관 14일 정책)
@@ -252,7 +253,7 @@ function render() {
   document.documentElement.style.setProperty('--bc', BRANCH_COLOR[state.branch]);
   bar.innerHTML = BRANCH_ORDER.map((id) => {
     const b = state.data && state.data[id];
-    const n = b ? getAlerts(b).filter((a) => !state.emptied[`${id}|${a.no}|${a.endDate}`]).length : 0;
+    const n = b ? getAlerts(b).filter((a) => { const k = `${id}|${a.no}|${a.endDate}`; return !state.emptied[k] && !(state.sent[k] && state.paid[k]); }).length : 0;
     return `<button class="tab-btn ${id === state.branch ? 'active' : ''}" style="--tc:${BRANCH_COLOR[id]}" data-b="${id}">${b ? esc(b.name) : id}${n ? `<span class="badge">${n}</span>` : ''}</button>`;
   }).join('');
   bar.querySelectorAll('.tab-btn').forEach((el) => el.onclick = () => { state.branch = el.dataset.b; store.set('branch', state.branch); render(); });
@@ -266,9 +267,12 @@ function render() {
   const isVac = (a) => !!emptiedAt(a);
   // 비움 처리 후 24시간이 지나면 목록에서 제거, 그 전에는 목록 맨 아래로
   const expired = (a) => { const d = parse(emptiedAt(a)); return !!d && Date.now() - d.getTime() >= DAY; };
-  const allAlerts = getAlerts(b).filter((a) => !expired(a)).sort((x, y) => isVac(x) - isVac(y));
+  // 문자(알림톡) 발송 + 입금 확인까지 끝난 건은 흐리게 처리하고 비움 건 바로 위(목록 하단)로
+  const isDone = (a) => { const k = `${state.branch}|${a.no}|${a.endDate}`; return !isVac(a) && !!state.sent[k] && !!state.paid[k]; };
+  const rank = (a) => isVac(a) ? 2 : isDone(a) ? 1 : 0;
+  const allAlerts = getAlerts(b).filter((a) => !expired(a)).sort((x, y) => rank(x) - rank(y));
   const alerts = allAlerts;
-  const todo = allAlerts.filter((a) => !isVac(a));
+  const todo = allAlerts.filter((a) => !isVac(a) && !isDone(a));
   const alertSet = new Set(todo.map((a) => a.no));
   const vacSet = new Set(allAlerts.filter(isVac).map((a) => a.no));
   const rows = (b.layout && b.layout.data) || [];
@@ -292,7 +296,7 @@ function render() {
       paidAt ? `<span class="chip">✓ 입금 확인 ${esc(paidAt.slice(5))}</span>` : '',
       emptyAt ? `<span class="chip">✓ 비움 ${esc(emptyAt.slice(5))}</span>` : ''
     ].filter(Boolean).join('');
-    return `<div class="item ${emptyAt ? 'vac' : paidAt ? 'paid' : ''}" id="it-${a.no}">
+    return `<div class="item ${emptyAt ? 'vac' : isDone(a) ? 'paid done' : paidAt ? 'paid' : ''}" id="it-${a.no}">
       <div class="item-top">
         <div class="who"><span class="no">${esc(a.no)}번</span> ${esc(a.name || '이용자 정보 없음')}</div>
         <span class="pill ${pill}">${stLabel(a.diff)}</span>
